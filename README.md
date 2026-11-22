@@ -36,7 +36,7 @@ curl -LsSf https://raw.githubusercontent.com/cpldxx/catchbunny/main/install.sh |
 catchbunny start
 ```
 
-The first line installs Catchbunny and the browser it tests with ([what the script does](install.sh)). The second, in a new terminal, opens the console at http://127.0.0.1:8700/app. Choose **Add an app** and enter the address of an app that is running, or **Scan the demo shop** to watch a run first.
+The first line installs Catchbunny and the browser it tests with ([what the script does](install.sh)). The second, in a new terminal, opens the console at http://127.0.0.1:8700/app. Choose **Add an app** and enter the address of an app that is running, or **Scan the demo shop** to watch a run first. Step by step on a new machine, with what you should see, what to do when a step fails, and how to remove it: [docs/quick-start.md](docs/quick-start.md).
 
 There are three commands:
 
@@ -79,6 +79,7 @@ Two more planted bugs raise no error, so only a tester that understands the page
 
 | Page | What is in it |
 |---|---|
+| [Quick start](docs/quick-start.md) | A new machine to a first scan, checks at each step, fixes, and removal |
 | [How it works](docs/how-it-works.md) | Architecture, the concurrency model, design decisions, the evidence kept for a finding |
 | [Coding agents](docs/coding-agents.md) | The MCP endpoint and its tools, for Claude Code, Codex, Claude and ChatGPT |
 | [Teams](docs/teams.md) | Serve it on your own domain with a sign-in, keys and connectors |
