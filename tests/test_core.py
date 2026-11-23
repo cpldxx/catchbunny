@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 from catchbunny.browser.locate import HEAL_MIN_SCORE, similarity
@@ -14,7 +15,7 @@ from catchbunny.engine import relevance
 from catchbunny.engine.productmap import FUZZ_VARIANTS, VALID, ProductMap
 from catchbunny.engine.replay import ddmin
 from catchbunny.engine.scenarios import finding_to_scenario, fix_prompt, playwright_test, scenario_from_yaml, scenario_to_yaml
-from catchbunny.events import EventBus
+from catchbunny.events import Event, EventBus
 from catchbunny.store import Store
 
 # ----------------------------------------------------------------------------- store
@@ -69,6 +70,39 @@ async def test_stream_resumes_without_gap_or_duplicate(tmp_path: Path) -> None:
     # A client connecting after the run ended gets the full history and the stream closes.
     assert len([e async for e in bus.stream("r1")]) == 9
     await store.close()
+
+
+async def test_stream_replays_a_history_longer_than_one_page(tmp_path: Path) -> None:
+    store = Store(tmp_path / "t.db")
+    await store.open()
+    bus = EventBus(store, history_page=4)
+    await bus.start()
+    for i in range(10):
+        bus.publish("r1", "step", {"i": i})
+    bus.publish("r1", "run.finished", {})
+    # The run is over, so nothing will wake a reader that stopped after the first page.
+    seen = await asyncio.wait_for(_collect(bus.stream("r1")), timeout=5)
+    assert [e.data.get("i") for e in seen if e.type == "step"] == list(range(10))
+    assert seen[-1].type == "run.finished"
+
+    # Mid-run, the pages that follow the first are not skipped on the way to the live events.
+    for i in range(10):
+        bus.publish("r2", "step", {"i": i})
+
+    async def late_publisher() -> None:
+        await asyncio.sleep(0.05)
+        bus.publish("r2", "step", {"i": 10})
+        bus.publish("r2", "run.finished", {})
+
+    task = asyncio.create_task(late_publisher())
+    seen = await asyncio.wait_for(_collect(bus.stream("r2")), timeout=5)
+    await task
+    assert [e.data.get("i") for e in seen if e.type == "step"] == list(range(11))
+    await store.close()
+
+
+async def _collect(stream: AsyncIterator[Event]) -> list[Event]:
+    return [e async for e in stream]
 
 
 async def test_slow_subscriber_drops_oldest_instead_of_blocking() -> None:

@@ -56,9 +56,10 @@ class Subscription:
 
 
 class EventBus:
-    def __init__(self, store: Store | None = None, queue_size: int = 1024) -> None:
+    def __init__(self, store: Store | None = None, queue_size: int = 1024, history_page: int = 5000) -> None:
         self._store = store
         self._size = queue_size
+        self._page = history_page
         self._subs: dict[str, set[Subscription]] = defaultdict(set)
         self._seq = 0
 
@@ -97,11 +98,18 @@ class EventBus:
             last = after
             if self._store:
                 await self._store.flush()
-                for row in await self._store.events_after(run_id, after):
-                    last = row["seq"]
-                    yield Event(**row)
-                    if row["type"] == TERMINAL:
-                        return  # the run already ended: history is the whole stream
+                # The log is read a page at a time, to the end. Stopping after one page would
+                # skip whatever lies between it and the live events, and for a run that is
+                # already over nothing would ever arrive to close the stream.
+                while True:
+                    rows = await self._store.events_after(run_id, last, self._page)
+                    for row in rows:
+                        last = row["seq"]
+                        yield Event(**row)
+                        if row["type"] == TERMINAL:
+                            return  # the run already ended: history is the whole stream
+                    if len(rows) < self._page:
+                        break
             async for event in sub:
                 if event.seq > last:
                     yield event
