@@ -3,6 +3,8 @@ name = "catchbunny"
 version = "0.1.0"
 description = "Autonomous QA swarm: parallel browser agents that map a web app, hunt bugs, and prove every finding by deterministic replay."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.15"
 dependencies = [
     "anthropic>=2.8",

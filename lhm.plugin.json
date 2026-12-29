@@ -1,0 +1,399 @@
+{
+  "identifier": "cpldxx-catchbunny",
+  "name": "Catchbunny",
+  "version": "0.1.0",
+  "description": "Tests a running web app with parallel browser testers and reports only the bugs it has reproduced in a fresh browser, each with the fewest steps, evidence and a regression test.",
+  "author": "cpldxx",
+  "authorUrl": "https://github.com/cpldxx",
+  "homepage": "https://github.com/cpldxx/catchbunny",
+  "category": "developer",
+  "tags": [
+    "qa",
+    "testing",
+    "browser",
+    "playwright",
+    "bug-finding",
+    "regression-testing"
+  ],
+  "artifacts": null,
+  "deploymentOptions": [
+    {
+      "installationMethod": "python",
+      "isRecommended": true,
+      "description": "The client starts Catchbunny over stdio with uvx, which fetches it from GitHub. Needs uv and git.",
+      "connection": {
+        "type": "stdio",
+        "command": "uvx",
+        "args": [
+          "--from",
+          "git+https://github.com/cpldxx/catchbunny",
+          "catchbunny",
+          "mcp"
+        ]
+      },
+      "installationDetails": {
+        "setupSteps": [
+          "Install uv: https://docs.astral.sh/uv/getting-started/installation/",
+          "Download the browser it tests with, and again if a scan is blocked because it cannot start: uvx --from git+https://github.com/cpldxx/catchbunny catchbunny doctor --install-browser"
+        ]
+      },
+      "systemDependencies": [
+        {
+          "name": "uv",
+          "type": "runtime",
+          "checkCommand": "uv --version",
+          "description": "Runs Catchbunny, and brings the Python it needs"
+        },
+        {
+          "name": "git",
+          "type": "runtime",
+          "checkCommand": "git --version",
+          "description": "uv fetches Catchbunny from GitHub with it"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "scan",
+      "title": "Scan a web app for bugs",
+      "description": "Hunt for bugs in the web app running at `url` and return verified findings.\n\nReturns within about `wait_seconds`. A scan usually takes longer than one tool call may:\nif status is `running`, call run_status(run_id) until it is not. The run goes on meanwhile.\n`areas` are path prefixes to stay within, e.g. [\"/checkout\"] - use them to test what you just changed.\n`username`/`password` are a TEST account; with them a signed-in persona is tested too.\n`policy`: read_only | safe_writes | full - what the testers may do to the app's data.\n`brain`: auto | heuristic | claude | ollama - who drives the goal-directed testers; `model` picks an Ollama tag.\n`browser`: chromium | firefox | webkit - the engine to test in. webkit is the engine Safari is built on.\n`reset_path`: a path on the app that puts its test data back, e.g. \"/api/test/reset\"; called before every replay.\nReturns status (running | passed | failed | blocked | error), a coverage summary and one line per finding.\n",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "goal": {
+            "default": "",
+            "title": "Goal",
+            "type": "string"
+          },
+          "areas": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Areas"
+          },
+          "testers": {
+            "default": 4,
+            "title": "Testers",
+            "type": "integer"
+          },
+          "max_steps": {
+            "default": 300,
+            "title": "Max Steps",
+            "type": "integer"
+          },
+          "max_minutes": {
+            "default": 4.0,
+            "title": "Max Minutes",
+            "type": "number"
+          },
+          "devices": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Devices"
+          },
+          "username": {
+            "default": "",
+            "title": "Username",
+            "type": "string"
+          },
+          "password": {
+            "default": "",
+            "title": "Password",
+            "type": "string"
+          },
+          "login_path": {
+            "default": "/login",
+            "title": "Login Path",
+            "type": "string"
+          },
+          "policy": {
+            "default": "safe_writes",
+            "title": "Policy",
+            "type": "string"
+          },
+          "brain": {
+            "default": "auto",
+            "title": "Brain",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "browser": {
+            "default": "chromium",
+            "title": "Browser",
+            "type": "string"
+          },
+          "reset_path": {
+            "default": "",
+            "title": "Reset Path",
+            "type": "string"
+          },
+          "wait_seconds": {
+            "default": 45.0,
+            "title": "Wait Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "scanArguments"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "run_status",
+      "title": "Wait for a run and get its result",
+      "description": "The result of a run started by scan or run_scenarios. Waits up to `wait_seconds` for it to finish.\n\nWhile status is `running`, call this again. When it is anything else, the result is the same as the\ntool that started the run would have returned.\n",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "wait_seconds": {
+            "default": 45.0,
+            "title": "Wait Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "run_statusArguments"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "list_findings",
+      "title": "List a run's findings",
+      "description": "One line per finding of a run, most important first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "list_findingsArguments"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "get_finding",
+      "title": "Read one finding",
+      "description": "Everything needed to fix one finding: expected vs actual, minimal steps, the evidence, and a ready-made task description.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "title": "Finding Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "finding_id"
+        ],
+        "title": "get_findingArguments"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "verify_fix",
+      "title": "Check whether a bug is fixed",
+      "description": "Replay a finding's reproduction against the app as it is now. Use after changing the code.\n\n`still_present: false` means the reproduction no longer triggers the defect in any of `runs` fresh browsers.\n",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "runs": {
+            "default": 2,
+            "title": "Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "finding_id"
+        ],
+        "title": "verify_fixArguments"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "keep_as_scenario",
+      "title": "Turn a finding into a regression test",
+      "description": "Turn a finding into a regression scenario. Returns YAML to save in the repository (e.g. qa/<name>.yaml) and run with run_scenarios.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "title": "Finding Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "finding_id"
+        ],
+        "title": "keep_as_scenarioArguments"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "run_scenarios",
+      "title": "Run regression scenarios",
+      "description": "Run scenario files (their YAML contents) against the app at `url`. Learned steps replay without any model call.\n\nReturns status and, per scenario, verdict (passed | failed | blocked | inconclusive) with the reason.\nIf status is `running` after `wait_seconds`, call run_status(run_id) for the verdicts.\n",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "scenarios_yaml": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scenarios Yaml",
+            "type": "array"
+          },
+          "username": {
+            "default": "",
+            "title": "Username",
+            "type": "string"
+          },
+          "password": {
+            "default": "",
+            "title": "Password",
+            "type": "string"
+          },
+          "login_path": {
+            "default": "/login",
+            "title": "Login Path",
+            "type": "string"
+          },
+          "wait_seconds": {
+            "default": 45.0,
+            "title": "Wait Seconds",
+            "type": "number"
+          }
+        },
+        "required": [
+          "url",
+          "scenarios_yaml"
+        ],
+        "title": "run_scenariosArguments"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      }
+    }
+  ],
+  "prompts": [
+    {
+      "name": "find_and_fix",
+      "title": "Find and fix bugs",
+      "description": "Scan a running web app, fix each confirmed bug, prove the fix, and keep a regression test for it.\n\n`areas`: path prefixes to stay within, separated by commas, e.g. \"/checkout, /cart\". Empty: the whole app.",
+      "arguments": [
+        {
+          "name": "url",
+          "required": true
+        },
+        {
+          "name": "areas",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "check_regressions",
+      "title": "Run the saved regression tests",
+      "description": "Run the scenario files saved in the repository against a running web app, and explain any that fail.",
+      "arguments": [
+        {
+          "name": "url",
+          "required": true
+        },
+        {
+          "name": "folder",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "resources": [
+    {
+      "name": "recent_runs",
+      "title": "Recent runs",
+      "uri": "catchbunny://runs",
+      "description": "The latest runs, newest first: run id, the app's address, status and when it started. Pass a run id to run_status or list_findings.",
+      "mimeType": "application/json"
+    },
+    {
+      "name": "finding",
+      "title": "A finding, as a task",
+      "uriTemplate": "catchbunny://findings/{finding_id}",
+      "description": "One finding phrased as a task: expected and actual, the steps to reproduce, and the evidence.",
+      "mimeType": "text/markdown"
+    }
+  ]
+}

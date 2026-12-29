@@ -22,6 +22,7 @@ src/catchbunny/        domain, store, events, budget, config, vault, projects, a
   brain/             base, heuristic, llm (provider-neutral), claude, ollama
   engine/            productmap, tester, replay, triage, scenarios, relevance, orchestrator
 bench/               buggy_shop.py (the demo shop under its old path), run_bench.py, run_model.py (a model-driven run, measured), RESULTS.md
+lhm.plugin.json      the listing on LobeHub's MCP marketplace; a test keeps its tools, prompts and resources the same as the server's
 web/dist/            the built site, committed so an install needs no Node
 web/src/             api, install (is a server behind this page?), stream (SSE store), theme (tokens), antTheme, console (the /app chunk), pages/ (incl. Connect, Team and the ways in), components/ (Lanes, RouteTree, Evidence, marks, controls, ...), landing/ (page, recorded run, bench.json, models.json), docs/, site/ (masthead, footer)
 web/scripts/         export_demo.py (the landing page's recorded run), readme_images.py (the README's pictures)

@@ -11,6 +11,9 @@ it, and ask "is it gone?" - without a human relaying anything:
     keep_as_scenario-> the regression test, as a file the agent can commit
     run_scenarios   -> run committed scenario files (no model calls)
 
+Two prompts start that loop from a client's own menu, and two resources let a client
+attach what Catchbunny already knows: the recent runs, and one finding as a task.
+
 Results are deliberately small: an agent's context is the scarce resource, so
 lists carry ids and one-line summaries, and detail is fetched per finding.
 
@@ -34,11 +37,13 @@ import hmac
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ResourceNotFoundError, ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
@@ -58,10 +63,17 @@ Catchbunny opens URLs from the machine it runs on. When it is a remote connector
 LOOKS = ToolAnnotations(read_only_hint=True, open_world_hint=False)  # reads Catchbunny's own records
 ACTS = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True)  # drives browsers against the app, within its policy
 UNFINISHED = (RunStatus.QUEUED, RunStatus.RUNNING)
+RECENT = 20  # runs in the catchbunny://runs resource: enough to find yesterday's, small enough to attach
 
 
 def _brief(f: Finding) -> dict[str, Any]:
     return {"id": f.id, "severity": f.severity.value, "status": f.status.value, "title": f.title, "url": f.url, "steps": len(f.repro)}
+
+
+def _address(url: str) -> str:
+    """An app's address without what may be secret in it: a user and password before the host, or a token in the query."""
+    u = urlsplit(url)
+    return f"{u.scheme}://{u.netloc.rpartition('@')[2]}{u.path}"
 
 
 def create_mcp(core: App | None = None, *, manage: bool = False, max_wait: float = 3600.0, **auth: Any) -> MCPServer[Any]:
@@ -253,6 +265,61 @@ def create_mcp(core: App | None = None, *, manage: bool = False, max_wait: float
         if run.status not in UNFINISHED:
             await task
         return await report(run)
+
+    @server.prompt(title="Find and fix bugs")
+    def find_and_fix(url: str, areas: str = "") -> str:
+        """Scan a running web app, fix each confirmed bug, prove the fix, and keep a regression test for it.
+
+        `areas`: path prefixes to stay within, separated by commas, e.g. "/checkout, /cart". Empty: the whole app."""
+        paths = [a.strip() for a in areas.split(",") if a.strip()]
+        return (
+            f"Find and fix the bugs in the web app running at {url}, using Catchbunny.\n\n"
+            f"1. Call scan(url={url!r}{f', areas={paths!r}' if paths else ''}). While the status is `running`, call run_status(run_id).\n"
+            "2. If the status is `blocked`, `error` or `canceled`, tell me what `error` says: the app was not tested, or only partly. Go on with the findings it did confirm; if there are none, stop here.\n"
+            "3. For each confirmed finding, most severe first: call get_finding(id), find the root cause in the code, and fix it there.\n"
+            "4. Call verify_fix(id). If it is still broken, go back to the code; do not call it fixed until verify_fix does.\n"
+            "5. Call keep_as_scenario(id) and save the YAML at the path it suggests. Two findings can be given the same path: if a different scenario is already there, add a number to the name instead of replacing it.\n\n"
+            "Finish with a short list: each finding, what caused it, what you changed, and what verify_fix said."
+        )
+
+    @server.prompt(title="Run the saved regression tests")
+    def check_regressions(url: str, folder: str = "qa") -> str:
+        """Run the scenario files saved in the repository against a running web app, and explain any that fail."""
+        folder = folder.strip().rstrip("/") or "qa"
+        return (
+            f"Check the web app running at {url} for regressions, using Catchbunny.\n\n"
+            f"1. Read every .yaml file in `{folder}/`. If there are none, say so and stop.\n"
+            f"2. Call run_scenarios(url={url!r}, scenarios_yaml=[the contents of each file]). While the status is `running`, call run_status(run_id).\n"
+            "3. For each scenario that `failed`, find what in the code broke it.\n"
+            "4. `blocked` means a scenario could not be carried out, and a regression can be why: if the reason is a step that cannot be performed, check whether its page still loads and its control is still there. `inconclusive` proves nothing either way: report the reason.\n\n"
+            "Change nothing yet. Finish with each scenario's verdict and, for each regression, the cause and the fix you propose."
+        )
+
+    @server.resource("catchbunny://runs", name="recent_runs", title="Recent runs", mime_type="application/json")
+    async def recent_runs() -> list[dict[str, Any]]:
+        """The latest runs, newest first: run id, the app's address, status and when it started. Pass a run id to run_status or list_findings."""
+        runs = [Run(**d) for d in await app.store.list("run", limit=RECENT, newest=True)]
+        docs = [await app.store.get("project", id) for id in {r.project_id for r in runs}]
+        projects = {p.id: p for p in (Project(**d) for d in docs if d)}
+        return [
+            {
+                "run_id": r.id,
+                "url": _address(projects[r.project_id].environment().base_url) if r.project_id in projects else "",
+                "kind": r.spec.kind.value,
+                "status": r.status.value,
+                "created": datetime.fromtimestamp(r.created_at, UTC).isoformat(timespec="seconds"),
+            }
+            for r in runs
+        ]
+
+    @server.resource("catchbunny://findings/{finding_id}", name="finding", title="A finding, as a task", mime_type="text/markdown")
+    async def finding_task(finding_id: str) -> str:
+        """One finding phrased as a task: expected and actual, the steps to reproduce, and the evidence."""
+        try:
+            f, project = await finding(finding_id)
+        except ToolError as exc:
+            raise ResourceNotFoundError(str(exc)) from None
+        return fix_prompt(f, project.environments[0].base_url)
 
     return server
 

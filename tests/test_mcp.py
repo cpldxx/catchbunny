@@ -4,10 +4,15 @@ plus the vault that keeps test-account passwords out of the database."""
 from __future__ import annotations
 
 import json
+import re
+import tomllib
+from pathlib import Path
 from typing import Any
 
-from mcp import Client
+import pytest
+from mcp import Client, MCPError
 
+from catchbunny.domain import Environment, Finding, Project, Run, RunSpec, RunStatus, Severity
 from catchbunny.engine.orchestrator import App
 from catchbunny.mcp_server import create_mcp
 from catchbunny.projects import ensure_project
@@ -66,6 +71,62 @@ async def test_an_agent_is_told_plainly_when_the_app_is_not_running(app: App) ->
         assert scan["status"] == "blocked" and "could not be opened" in scan["error"] and scan["findings"] == []
 
 
+async def test_prompts_start_the_loop_with_tools_that_exist(app: App) -> None:
+    async with Client(create_mcp(app), raise_exceptions=True) as agent:
+        tools = {t.name for t in (await agent.list_tools()).tools}
+        prompts = {p.name: p for p in (await agent.list_prompts()).prompts}
+        assert set(prompts) == {"find_and_fix", "check_regressions"} and all(p.description for p in prompts.values())
+        assert [a.name for a in prompts["find_and_fix"].arguments if a.required] == ["url"]
+
+        async def text(name: str, **arguments: str) -> str:
+            return (await agent.get_prompt(name, arguments)).messages[0].content.text
+
+        everywhere, some = await text("find_and_fix", url="http://shop.test"), await text("find_and_fix", url="http://shop.test", areas="/checkout, /cart,")
+        assert "scan(url='http://shop.test')" in everywhere and "areas=['/checkout', '/cart']" in some
+        saved = await text("check_regressions", url="http://shop.test", folder="tests/qa")
+        assert "`tests/qa/`" in saved
+        assert "`qa/`" in await text("check_regressions", url="http://shop.test", folder=""), "a field left blank is not the root of the disk"
+        assert all(f"`{s}`" in everywhere for s in ("blocked", "error", "canceled")) and "findings it did confirm" in everywhere, "a run that was partly blocked still has findings"
+        for said in (everywhere, saved):
+            assert (named := set(re.findall(r"\b([a-z_]+)\((?=url|run_id|id)", said))) and named <= tools, "a prompt must not name a tool that is not there"
+
+
+async def test_resources_give_the_recent_runs_and_a_finding_as_a_task(app: App) -> None:
+    project = Project(name="Shop", environments=[Environment(base_url="http://stage:hunter2@shop.test:8080/eu?token=s3cret")])
+    await app.store.put_now("project", project.id, project)
+    for i in range(25):
+        run = Run(id=f"run_{i:02}", project_id=project.id, spec=RunSpec(), status=RunStatus.PASSED, created_at=float(i))
+        app.store.put("run", run.id, run, parent=project.id, created=run.created_at)
+    f = Finding(id="fnd_1", run_id="run_24", project_id=project.id, signature="s", kind="http_error", severity=Severity.P1, title="Checkout returns 500", expected="An order", actual="An error page")
+    await app.store.put_now("finding", f.id, f, parent=f.run_id)
+    await app.store.flush()
+    async with Client(create_mcp(app), raise_exceptions=False) as agent:
+        assert [str(r.uri) for r in (await agent.list_resources()).resources] == ["catchbunny://runs"]
+        assert [t.uri_template for t in (await agent.list_resource_templates()).resource_templates] == ["catchbunny://findings/{finding_id}"]
+        runs = json.loads((await agent.read_resource("catchbunny://runs")).contents[0].text)
+        assert [r["run_id"] for r in runs] == [f"run_{i:02}" for i in range(24, 4, -1)], "the latest, newest first, and not all of them"
+        assert runs[0] == {"run_id": "run_24", "url": "http://shop.test:8080/eu", "kind": "deep_scan", "status": "passed", "created": "1970-01-01T00:00:24+00:00"}, "and no password or token from the address"
+        task = (await agent.read_resource("catchbunny://findings/fnd_1")).contents[0]
+        assert task.mime_type == "text/markdown" and task.text.startswith("Fix this defect") and "Checkout returns 500" in task.text
+        with pytest.raises(MCPError, match="fnd_nope not found"):
+            await agent.read_resource("catchbunny://findings/fnd_nope")
+
+
+async def test_the_marketplace_manifest_matches_the_server(app: App) -> None:
+    root = Path(__file__).parent.parent
+    manifest = json.loads((root / "lhm.plugin.json").read_text())
+    assert manifest["version"] == tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
+    async with Client(create_mcp(app), raise_exceptions=True) as agent:
+
+        def listed(items: list[Any]) -> list[dict[str, Any]]:  # the marketplace has no use for output schemas
+            return [i.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"output_schema", "execution", "meta"}) for i in items]
+
+        assert manifest["tools"] == listed((await agent.list_tools()).tools), "a tool changed: update lhm.plugin.json"
+        assert manifest["prompts"] == listed((await agent.list_prompts()).prompts), "a prompt changed: update lhm.plugin.json"
+        resources = [*(await agent.list_resources()).resources, *(await agent.list_resource_templates()).resource_templates]
+        assert manifest["resources"] == listed(resources), "a resource changed: update lhm.plugin.json"
+
+
 async def test_passwords_are_ciphertext_on_disk_and_usable_in_memory(app: App, fixed_shop: str) -> None:
     project = await ensure_project(app, fixed_shop, user="demo", password="demo-pass")
     raw = await app.store.get("project", project.id)
@@ -77,8 +138,6 @@ async def test_passwords_are_ciphertext_on_disk_and_usable_in_memory(app: App, f
     assert app.load_project(await app.store.get("project", project.id)).personas[-1].credential.password == "demo-pass"  # type: ignore[arg-type,union-attr]
     # The same origin maps to the same project, and a signed-in run still works end to end.
     assert (await ensure_project(app, fixed_shop, user="demo", password="demo-pass")).id == project.id
-    from catchbunny.domain import RunSpec, RunStatus
-
     run = await app.runs.wait((await app.runs.start(again, RunSpec(brain="heuristic", testers=4, max_steps=120, personas=["member"], areas=["/account"]))).id)
     assert run.status is RunStatus.PASSED, run.error
     logins = [e for e in await app.store.events_after(run.id, 0) if e["type"] == "login"]

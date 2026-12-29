@@ -34,6 +34,29 @@ Then start your app and ask the agent: *"scan http://localhost:3000 with Catchbu
 
 With `--stdio`, the agent starts a Catchbunny of its own over stdio instead, so nothing needs to be running. The command it writes is an absolute path, because an app started from the dock does not have your shell's `PATH`. That server keeps its records in `~/.catchbunny` too, so the console lists its runs. Several servers can share that directory: each run records the process that owns it, so a server starting up does not mistake another server's run for one that died.
 
+## Any other client that starts its servers
+
+A client that takes a command can start Catchbunny without installing it first. It needs [uv](https://docs.astral.sh/uv/) and git:
+
+```json
+{
+  "mcpServers": {
+    "catchbunny": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/cpldxx/catchbunny", "catchbunny", "mcp"]
+    }
+  }
+}
+```
+
+The first start fetches Catchbunny from GitHub, which can take longer than a client waits; if it does, start it again. Download the browser it tests with before the first scan:
+
+```bash
+uvx --from git+https://github.com/cpldxx/catchbunny catchbunny doctor --install-browser
+```
+
+Run that line again if a scan is ever `blocked` because the browser could not be started: `uvx` picks up new releases of Playwright by itself, and each needs a browser of its own version.
+
 ## Claude and ChatGPT
 
 Their connectors reach a server over the internet, from the vendor's servers, so they need an address with HTTPS. [Serve Catchbunny for a team](teams.md) and add `https://<your address>/mcp` as a custom connector (Claude: Customize > Connectors > Add > Add custom connector). The connector finds the server's OAuth metadata, registers itself, and sends you to your own server to sign in and allow it. No token is pasted anywhere.
@@ -50,6 +73,20 @@ Scans are made **from the machine Catchbunny is on**: `http://localhost:3000` in
 | `verify_fix` | Replay the reproduction against the app as it is now |
 | `keep_as_scenario` | The regression test as YAML to commit |
 | `run_scenarios` | Run committed scenario files; learned steps need no model |
+
+Two prompts, for clients that offer them in a menu or as slash commands:
+
+| Prompt | |
+|---|---|
+| `find_and_fix` | Scan the app at `url` (optionally only `areas`, separated by commas), fix each confirmed bug, verify the fix, and keep a regression test |
+| `check_regressions` | Run the scenario files saved in `folder` (`qa` unless you say otherwise) against the app at `url`, and explain any that fail |
+
+And two resources, to attach as context:
+
+| Resource | |
+|---|---|
+| `catchbunny://runs` | The 20 latest runs: id, address, status, when. For picking up a run from an earlier session |
+| `catchbunny://findings/{finding_id}` | One finding as a task: expected and actual, steps, evidence |
 
 Results are kept small on purpose (ids and one-line summaries; detail on request), and anticipated failures come back as readable tool errors. Tools that drive a browser are annotated as acting, the rest as read-only, so a client can ask before the first kind and not the second.
 

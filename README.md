@@ -13,6 +13,11 @@
   <a href="#measured">Measured</a> &nbsp;|&nbsp;
   <a href="#docs">Docs</a>
 </p>
+<div align="center">
+
+[![MCP Badge](https://lobehub.com/badge/mcp/cpldxx-catchbunny)](https://lobehub.com/mcp/cpldxx-catchbunny)
+
+</div>
 
 ![The console during a run: one lane per tester, a diamond where a detector fired, a ticked disc for each bug that replayed](docs/assets/run.png)
 
@@ -53,7 +58,25 @@ There are three commands:
 - **Nothing goes into your app.** No SDK and no code. Catchbunny opens it the way a person would, so it needs only the address.
 - **One process, one port.** The console and your coding agent talk to the same server, so a scan the agent starts shows in the console as it happens.
 - **Your agent can close the loop.** After `catchbunny connect`, ask Claude Code or Codex: *scan http://localhost:3000 with Catchbunny and fix what it finds.* It scans, reads a finding, fixes it, and checks the fix. [More](docs/coding-agents.md)
+- **Other MCP clients** can start Catchbunny themselves, with [uv](https://docs.astral.sh/uv/), git and the configuration below. [More](docs/coding-agents.md#any-other-client-that-starts-its-servers)
 - **Testers need no AI.** They explore and fuzz by rule. Add Claude, or a local model through Ollama, for bugs that raise no error. [More](docs/models.md)
+
+```json
+{
+  "mcpServers": {
+    "catchbunny": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/cpldxx/catchbunny", "catchbunny", "mcp"]
+    }
+  }
+}
+```
+
+That way of starting it does not download the browser it tests with. Do that before the first scan:
+
+```bash
+uvx --from git+https://github.com/cpldxx/catchbunny catchbunny doctor --install-browser
+```
 
 ## What you get for each bug
 
@@ -92,3 +115,5 @@ Two more planted bugs raise no error, so only a tester that understands the page
 `catchbunny start` also serves the product's own documentation at `/docs`, beside the landing page at `/`.
 
 Built with Python, asyncio, Playwright, FastAPI, SQLite and MCP. The console is React, TypeScript, Ant Design and Vite.
+
+[MIT license](LICENSE).
