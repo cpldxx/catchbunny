@@ -36,6 +36,18 @@ async def test_store_is_write_behind_until_flush(tmp_path: Path) -> None:
     await store.close()
 
 
+async def test_newest_first_listing_keeps_the_latest_past_the_limit(tmp_path: Path) -> None:
+    store = Store(tmp_path / "t.db")
+    await store.open()
+    for i in range(30):
+        store.put("doc", f"d{i:02}", {"n": i}, parent="p", created=i)
+    await store.flush()
+    assert [d["n"] for d in await store.list("doc", parent="p", limit=10)] == list(range(10))
+    assert [d["n"] for d in await store.list("doc", parent="p", limit=10, newest=True)] == list(range(29, 19, -1))
+    assert [d["n"] for d in await store.list("doc", limit=3, newest=True)] == [29, 28, 27]
+    await store.close()
+
+
 async def test_idempotency_key_binds_to_first_run(tmp_path: Path) -> None:
     store = Store(tmp_path / "t.db")
     await store.open()

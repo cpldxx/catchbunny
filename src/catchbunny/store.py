@@ -151,12 +151,15 @@ class Store:
         rows = await asyncio.to_thread(self._query, "SELECT data FROM docs WHERE kind=? AND id=?", (kind, id))
         return json.loads(rows[0][0]) if rows else None
 
-    async def list(self, kind: str, parent: str | None = None, limit: int = 500) -> list[dict[str, Any]]:
+    async def list(self, kind: str, parent: str | None = None, limit: int = 500, newest: bool = False) -> list[dict[str, Any]]:
+        """Oldest first, up to `limit`. `newest` turns that round, for a history that only grows (a
+        project's runs): what is cut off is then the far past, not what was just written."""
+        order = "created DESC, id DESC" if newest else "created"
         if parent is None:
-            rows = await asyncio.to_thread(self._query, "SELECT data FROM docs WHERE kind=? ORDER BY created LIMIT ?", (kind, limit))
+            rows = await asyncio.to_thread(self._query, f"SELECT data FROM docs WHERE kind=? ORDER BY {order} LIMIT ?", (kind, limit))
         else:
             rows = await asyncio.to_thread(
-                self._query, "SELECT data FROM docs WHERE kind=? AND parent=? ORDER BY created LIMIT ?", (kind, parent, limit)
+                self._query, f"SELECT data FROM docs WHERE kind=? AND parent=? ORDER BY {order} LIMIT ?", (kind, parent, limit)
             )
         return [json.loads(r[0]) for r in rows]
 

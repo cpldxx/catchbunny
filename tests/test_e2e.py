@@ -16,7 +16,7 @@ from catchbunny.brain.heuristic import ScriptedBrain
 from catchbunny.browser.observe import Observation
 from catchbunny.browser.session import Session
 from catchbunny.budget import Budget
-from catchbunny.domain import Action, Check, ElementSig, Finding, Mission, Policy, RunKind, RunSpec, RunStatus, Scenario, Verdict
+from catchbunny.domain import Action, Check, ElementSig, Finding, Mission, Policy, Run, RunKind, RunSpec, RunStatus, Scenario, Verdict
 from catchbunny.engine.orchestrator import App
 from catchbunny.engine.productmap import ProductMap
 from catchbunny.engine.scenarios import ScenarioRunner, finding_to_scenario
@@ -143,6 +143,19 @@ async def test_a_model_run_teaches_steps_that_later_replay_without_a_model(app: 
 
     second = await run({ls.step_hash: ls for ls in first.learned}, brain=False)  # type: ignore[attr-defined]
     assert second.verdict is Verdict.PASSED and [s.mode for s in second.steps] == ["learned", "learned"]  # type: ignore[attr-defined]
+
+
+async def test_run_list_shows_the_latest_runs_of_a_project_with_a_long_history(app: App) -> None:
+    project = shop_project("http://shop.test")
+    await app.store.put_now("project", project.id, project)
+    spec = RunSpec(kind=RunKind.DEEP_SCAN, brain="heuristic")
+    for i in range(520):  # more than one page of the store
+        app.store.put("run", f"run_{i:04}", Run(id=f"run_{i:04}", project_id=project.id, spec=spec, status=RunStatus.PASSED, created_at=float(i)), parent=project.id, created=float(i))
+    await app.store.flush()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(app)), base_url="http://api") as http:
+        listed = [r["id"] for r in (await http.get(f"/v1/projects/{project.id}/runs")).json()]
+    assert listed[:2] == ["run_0519", "run_0518"], "the run just started is the first one listed"
+    assert listed == sorted(listed, reverse=True)
 
 
 async def test_http_api_end_to_end(app: App, buggy_shop: str) -> None:

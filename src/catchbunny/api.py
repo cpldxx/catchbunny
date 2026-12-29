@@ -520,7 +520,7 @@ def create_app(core: App | None = None, *, manage: bool = False, serving: Servin
 
     @api.get("/v1/projects/{project_id}/runs")
     async def list_runs(project_id: str) -> list[dict[str, Any]]:
-        return list(reversed(await store.list("run", parent=project_id)))
+        return await store.list("run", parent=project_id, newest=True)  # the latest 500: a long history must not hide the run just started
 
     @api.get("/v1/runs/{run_id}")
     async def get_run(run_id: str) -> dict[str, Any]:
