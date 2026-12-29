@@ -3,13 +3,18 @@ iframes, closed shadow roots, and an app's own reset between replays."""
 
 from __future__ import annotations
 
+import asyncio
+import subprocess
+import sys
+from pathlib import Path
+
 import httpx
 import pytest
 from conftest import shop_project
 
 from catchbunny.browser import samples
 from catchbunny.browser.session import EngineUnavailable, Session, profile
-from catchbunny.domain import Action, Credential, Environment, Finding, Persona, Project, RunKind, RunSpec, RunStatus, Signal, signal_signature
+from catchbunny.domain import Action, Credential, Environment, Finding, Persona, Project, RunKind, RunSpec, RunStatus, Severity, Signal, signal_signature
 from catchbunny.engine.orchestrator import App
 from catchbunny.engine.scenarios import finding_to_scenario, playwright_test, scenario_from_yaml, scenario_to_yaml
 from catchbunny.engine.triage import describe
@@ -71,6 +76,41 @@ async def test_an_engine_that_is_not_there_blocks_the_run_and_says_how_to_get_it
 def test_firefox_gets_the_viewport_without_the_mobile_mode_it_does_not_have() -> None:
     assert profile("iphone", "webkit")["is_mobile"] is True
     assert "is_mobile" not in profile("iphone", "firefox") and profile("iphone", "firefox")["viewport"]["width"] == 390
+
+
+# The two pytest-playwright fixtures an exported test leans on, so it can be run here without the plugin.
+_PLUGIN = '''
+import pytest
+from playwright.sync_api import sync_playwright
+
+
+@pytest.fixture(scope="session")
+def browser_context_args():
+    return {}
+
+
+@pytest.fixture
+def page(browser_context_args):
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        yield browser.new_context(**browser_context_args).new_page()
+        browser.close()
+'''
+
+
+async def test_an_exported_test_opens_the_device_the_bug_was_found_on(tmp_path: Path, buggy_shop: str, fixed_shop: str) -> None:
+    """The product list overflows on a phone only: at a desktop size the export would pass with the bug still there."""
+    signal = Signal(kind="layout", message="overflows", url=f"{buggy_shop}/products")
+    bug = Finding(
+        run_id="run_1", project_id="prj_1", signature=signal.signature, kind="layout", severity=Severity.P2, title="/products overflows horizontally on iphone",
+        expected="It fits.", actual="It overflows.", device="iphone", repro=[Action(kind="navigate", value="/products")], evidence={"signal": signal.model_dump()},
+    )  # fmt: skip
+    (tmp_path / "conftest.py").write_text(_PLUGIN)
+    for shop, expected in ((buggy_shop, "1 failed"), (fixed_shop, "1 passed")):
+        (tmp_path / "test_export.py").write_text(playwright_test(bug, shop))
+        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--rootdir", str(tmp_path), str(tmp_path)]
+        out = await asyncio.to_thread(subprocess.run, cmd, cwd=tmp_path, capture_output=True, text=True, timeout=60)
+        assert expected in out.stdout, out.stdout + out.stderr
 
 
 # ---------------------------------------------------------------- uploads, drags, frames, shadow roots
