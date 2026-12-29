@@ -36,21 +36,7 @@
           "Install uv: https://docs.astral.sh/uv/getting-started/installation/",
           "Download the browser it tests with, and again if a scan is blocked because it cannot start: uvx --from git+https://github.com/cpldxx/catchbunny catchbunny doctor --install-browser"
         ]
-      },
-      "systemDependencies": [
-        {
-          "name": "uv",
-          "type": "runtime",
-          "checkCommand": "uv --version",
-          "description": "Runs Catchbunny, and brings the Python it needs"
-        },
-        {
-          "name": "git",
-          "type": "runtime",
-          "checkCommand": "git --version",
-          "description": "uv fetches Catchbunny from GitHub with it"
-        }
-      ]
+      }
     }
   ],
   "tools": [
