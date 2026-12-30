@@ -246,6 +246,39 @@ class ScenarioReport:
         }
 
 
+def learned_for_steps(steps: list[str], shipped: list[LearnedStep], cached: list[LearnedStep]) -> list[LearnedStep | None]:
+    """What to replay for each step: learning from this project's own passing runs first, then what the file shipped.
+
+    Two steps can read the same and mean different controls (`Click button "Add"` for two products),
+    so the entries of a repeated text belong to its occurrences in order. When they cannot be paired
+    up, the step counts as not learned: replaying the wrong control could pass a test that should fail.
+    """
+
+    def by_text(entries: list[LearnedStep]) -> dict[str, list[LearnedStep]]:
+        out: dict[str, list[LearnedStep]] = {}
+        for e in entries:
+            out.setdefault(e.step_hash, []).append(e)
+        return out
+
+    def differ(entries: list[LearnedStep]) -> bool:
+        return any(e.actions != entries[0].actions for e in entries)
+
+    known = by_text(shipped)
+    for key, entries in by_text(cached).items():
+        # Runs once saved one control for every step of the same text; the file still tells them apart.
+        if not (len(entries) > 1 and not differ(entries) and differ(known.get(key, entries))):
+            known[key] = entries
+    hashes = [step_hash(t) for t in steps]
+    out: list[LearnedStep | None] = []
+    for i, key in enumerate(hashes):
+        entries, times = known.get(key, []), hashes.count(key)
+        if times == 1 or (entries and not differ(entries)):
+            out.append(entries[-1] if entries else None)
+        else:
+            out.append(entries[hashes[:i].count(key)] if len(entries) == times else None)
+    return out
+
+
 BrainFactory = Callable[[Mission, Scenario, int], Brain]
 
 
@@ -256,7 +289,7 @@ class ScenarioRunner:
         session: Session,
         scenario: Scenario,
         mission: Mission,
-        learned: dict[str, LearnedStep],
+        learned: list[LearnedStep | None],  # one per step, see learned_for_steps
         pmap: ProductMap,
         budget: Budget,
         policy: Policy,
@@ -276,7 +309,7 @@ class ScenarioRunner:
         rep.signals += self.session.drain(0)
         handover = len(sc.steps)
         for i, text in enumerate(sc.steps):
-            entry = self.learned.get(step_hash(text))
+            entry = self.learned[i]
             if entry is None:
                 handover = i
                 break

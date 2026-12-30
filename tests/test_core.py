@@ -10,11 +10,11 @@ from catchbunny.browser.locate import HEAL_MIN_SCORE, similarity
 from catchbunny.browser.observe import Observation
 from catchbunny.browser.session import policy_violation
 from catchbunny.budget import Budget
-from catchbunny.domain import Action, Check, ElementSig, Finding, Policy, Scenario, Severity, Signal, path_pattern
+from catchbunny.domain import Action, Check, ElementSig, Finding, LearnedStep, Policy, Scenario, Severity, Signal, path_pattern, step_hash
 from catchbunny.engine import relevance
 from catchbunny.engine.productmap import FUZZ_VARIANTS, VALID, ProductMap
 from catchbunny.engine.replay import ddmin
-from catchbunny.engine.scenarios import finding_to_scenario, fix_prompt, playwright_test, scenario_from_yaml, scenario_to_yaml
+from catchbunny.engine.scenarios import finding_to_scenario, fix_prompt, learned_for_steps, playwright_test, scenario_from_yaml, scenario_to_yaml
 from catchbunny.events import Event, EventBus
 from catchbunny.store import Store
 
@@ -298,6 +298,20 @@ def test_finding_becomes_a_model_free_regression_scenario_and_survives_yaml() ->
     again = scenario_from_yaml(scenario_to_yaml(scenario))
     assert again.steps == scenario.steps and again.checks == scenario.checks
     assert again.learned[0].actions[0].target.attrs["id"] == "show-reviews"  # type: ignore[union-attr]
+
+
+def test_steps_with_the_same_text_keep_their_own_recorded_actions() -> None:
+    def add(product: str) -> LearnedStep:
+        return LearnedStep(step_hash=step_hash("Add"), actions=[Action(kind="click", target=ElementSig(role="button", name="Add", attrs={"id": product}))])
+
+    mug, lamp, pay = add("mug"), add("lamp"), LearnedStep(step_hash=step_hash("Pay"), actions=[Action(kind="wait", value="1")])
+    steps = ["Add", "Pay", "Add"]
+    assert learned_for_steps(steps, [mug, pay, lamp], []) == [mug, pay, lamp]
+    assert learned_for_steps(steps, [], [mug, pay, lamp]) == [mug, pay, lamp]
+    assert learned_for_steps(steps, [mug, pay], []) == [mug, pay, mug], "one recording serves every step that reads the same"
+    assert learned_for_steps(["Add"] * 3, [mug, lamp], []) == [None] * 3, "which is which cannot be told: do not guess"
+    assert learned_for_steps(["Add"], [mug], [lamp]) == [lamp], "a passing run of this project is fresher than the file"
+    assert learned_for_steps(steps, [mug, pay, lamp], [lamp, pay, lamp]) == [mug, pay, lamp], "a run that clicked one of them twice taught nothing"
 
 
 def test_exports_are_valid_and_self_contained() -> None:

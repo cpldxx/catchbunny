@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 
 import httpx
 from buggy_shop import BUGS
-from conftest import shop_project
+from conftest import serving, shop_project
 from run_bench import match
 
 from catchbunny.api import create_app, WEB_DIST
@@ -16,10 +17,10 @@ from catchbunny.brain.heuristic import ScriptedBrain
 from catchbunny.browser.observe import Observation
 from catchbunny.browser.session import Session
 from catchbunny.budget import Budget
-from catchbunny.domain import Action, Check, ElementSig, Finding, Mission, Policy, Run, RunKind, RunSpec, RunStatus, Scenario, Verdict
+from catchbunny.domain import Action, Check, ElementSig, Finding, Mission, Policy, Run, RunKind, RunSpec, RunStatus, Scenario, Severity, Signal, Verdict
 from catchbunny.engine.orchestrator import App
 from catchbunny.engine.productmap import ProductMap
-from catchbunny.engine.scenarios import ScenarioRunner, finding_to_scenario
+from catchbunny.engine.scenarios import ScenarioRunner, finding_to_scenario, learned_for_steps
 
 DETECTABLE = {b for b, meta in BUGS.items() if not meta["semantic"]}
 
@@ -123,26 +124,61 @@ async def test_a_model_run_teaches_steps_that_later_replay_without_a_model(app: 
                 ]
             return [Intent(kind="step_done", step_index=1), Intent(kind="finish", verdict=Verdict.PASSED, summary="done")]
 
-    async def run(learned: dict, brain: bool) -> object:
+    async def run(learned: list, brain: bool) -> object:
         mission = Mission(kind="scenario", title=scenario.name)
         async with app.pool.context() as ctx:
             session = await Session.open(ctx, base_url=fixed_shop, device="desktop", settings=app.settings)
             runner = ScenarioRunner(
-                session=session, scenario=scenario, mission=mission, learned=learned, pmap=ProductMap(fixed_shop),
+                session=session, scenario=scenario, mission=mission, learned=learned_for_steps(scenario.steps, [], learned), pmap=ProductMap(fixed_shop),
                 budget=Budget(max_steps=50, max_seconds=60), policy=Policy.SAFE_WRITES, emit=lambda *_: None,
                 brain_factory=(lambda *_: Performer([])) if brain else None,
             )  # fmt: skip
             return await runner.run()
 
-    blocked = await run({}, brain=False)
+    blocked = await run([], brain=False)
     assert blocked.verdict is Verdict.BLOCKED and "no model" in blocked.reason  # type: ignore[attr-defined]
 
-    first = await run({}, brain=True)
+    first = await run([], brain=True)
     assert first.verdict is Verdict.PASSED and [s.mode for s in first.steps] == ["model", "model"]  # type: ignore[attr-defined]
     assert len(first.learned) == 2 and first.learned[0].checks[0].value == "Your cart"  # type: ignore[attr-defined]
 
-    second = await run({ls.step_hash: ls for ls in first.learned}, brain=False)  # type: ignore[attr-defined]
+    second = await run(first.learned, brain=False)  # type: ignore[attr-defined]
     assert second.verdict is Verdict.PASSED and [s.mode for s in second.steps] == ["learned", "learned"]  # type: ignore[attr-defined]
+
+
+async def test_a_regression_scenario_clicks_each_of_two_controls_with_the_same_label(app: App) -> None:
+    """Two products, two "Add" buttons: the crash needs both, so replaying one of them twice would pass."""
+    page = """<!doctype html><title>Shop</title><button id="mug">Add</button><button id="lamp">Add</button><script>
+        const added = new Set();
+        for (const b of document.querySelectorAll("button")) b.onclick = () => {
+          added.add(b.id); document.title = [...added].join();
+          if (added.size === 2) throw new Error("cart is broken");
+        };</script>"""
+
+    async def shop(scope: dict, receive: object, send: Callable[[dict], Awaitable[None]]) -> None:
+        if scope["type"] == "http":
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/html")]})
+            await send({"type": "http.response.body", "body": page.encode()})
+
+    def add(product: str) -> Action:
+        return Action(kind="click", target=ElementSig(role="button", name="Add", tag="button", attrs={"id": product}, css=f"#{product}"))
+
+    async with serving(shop) as url:
+        project = shop_project(url)
+        project.personas = project.personas[:1]
+        await app.store.put_now("project", project.id, project)
+        crash = Signal(kind="page_error", message="cart is broken", url=url)
+        finding = Finding(
+            run_id="run_1", project_id=project.id, signature=crash.signature, kind="page_error", severity=Severity.P2,
+            title="Uncaught exception", expected="No uncaught exception.", actual=crash.message, url=url,
+            repro=[Action(kind="navigate", value="/"), add("mug"), add("lamp")], check=Check(kind="no_signal", value=crash.signature),
+        )  # fmt: skip
+        scenario = finding_to_scenario(finding)
+        await app.store.put_now("scenario", scenario.id, scenario, parent=project.id)
+        run = await app.runs.wait((await app.runs.start(project, RunSpec(kind=RunKind.SCENARIOS, brain="heuristic"))).id)
+    [result] = run.summary["scenarios"]
+    assert result["verdict"] == "failed", result
+    assert [s["mode"] for s in result["steps"]] == ["learned", "learned"]
 
 
 async def test_run_list_shows_the_latest_runs_of_a_project_with_a_long_history(app: App) -> None:

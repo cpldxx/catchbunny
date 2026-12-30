@@ -75,7 +75,7 @@ from ..store import ArtifactStore, Store
 from ..vault import Vault
 from .productmap import ProductMap
 from .replay import replay
-from .scenarios import ScenarioReport, ScenarioRunner
+from .scenarios import ScenarioReport, ScenarioRunner, learned_for_steps
 from .tester import MissionResult, Tester
 from .triage import Triage, rank, summarize
 
@@ -653,13 +653,10 @@ class RunManager:
         mission = Mission(run_id=ctx.run.id, kind="scenario", title=scenario.name, persona=scenario.persona, device=scenario.device, browser=engine, start_path=scenario.start, scenario_id=scenario.id, max_steps=80)
         report = ScenarioReport(scenario=scenario, mission=mission)
         # Learning shipped in the file is overridden by fresher learning from this project's own passing runs.
-        learned = {ls.step_hash: ls for ls in scenario.learned}
         cache_id = f"{ctx.project.id}:{scenario.name}:{scenario.persona}"
         cached = await store.get("learned", cache_id)
-        for raw in (cached or {}).get("steps", []):
-            entry = LearnedStep(**raw)
-            if now() - entry.learned_at < ttl:
-                learned[entry.step_hash] = entry
+        fresher = [ls for raw in (cached or {}).get("steps", []) if now() - (ls := LearnedStep(**raw)).learned_at < ttl]
+        learned = learned_for_steps(scenario.steps, scenario.learned, fresher)
         ctx.emit("scenario.started", {"scenario_id": scenario.id, "name": scenario.name})
         try:
             async with self.session(ctx, mission, exclusive=True) as session:
